@@ -40,7 +40,23 @@ const EXPECTED_TOOLS = [
   "pedra_make_hd",
   "pedra_furnish_same_room",
   "pedra_get_furnish_same_room",
+  "pedra_video_chat_start",
+  "pedra_video_chat_send",
+  "pedra_video_chat_get",
+  "pedra_video_chat_confirm",
 ];
+
+const CHAT = {
+  videoChatId: "c1",
+  propertyId: "p2",
+  appUrl: "https://app.pedra.ai/?projectId=p2",
+  status: "ready",
+  videoUrl: "https://img.pedra.ai/reel.mp4",
+  lastReply: "Here is your reel.",
+  proposals: [{ proposalId: "pr1", action: "empty", text: "Empty 2 rooms?", credits: 12 }],
+  versions: [],
+  messages: [],
+};
 
 const TOUR = {
   tourId: "t1",
@@ -153,6 +169,16 @@ function fakeClient(overrides = {}) {
       failed: [],
       appUrl: "https://app.pedra.ai/?projectId=p1",
       raw: undefined,
+    }),
+    createVideoChat: async (a) => ({ ...CHAT, status: "processing", raw: {} }),
+    sendVideoChatMessage: async () => ({ ...CHAT, status: "processing", raw: {} }),
+    getVideoChat: async () => ({ ...CHAT, raw: {} }),
+    confirmVideoChatProposal: async () => ({ ...CHAT, status: "processing", proposals: [], proposalCredits: 12, raw: {} }),
+    addLocalVideos: async (propertyId, paths) => ({
+      propertyId,
+      uploadUrl: "https://app.pedra.ai/upload/tok",
+      added: paths.map((p, i) => ({ path: p, key: `chat-uploads/k${i}.mov` })),
+      failed: [],
     }),
     createUploadLink: async () => ({
       message: "Send this link",
@@ -712,7 +738,7 @@ test("create_upload_link forwards type and returns type + maxFiles", async () =>
 
 test("create_upload_link rejects an unknown type", async () => {
   const mcp = await connect(fakeClient());
-  const res = await mcp.callTool({ name: "pedra_create_upload_link", arguments: { type: "video" } });
+  const res = await mcp.callTool({ name: "pedra_create_upload_link", arguments: { type: "panorama" } });
   assert.strictEqual(res.isError, true);
 });
 
@@ -721,7 +747,7 @@ test("create_upload_link mirrors the remote description (photos too, type param)
   const { tools } = await mcp.listTools();
   const tool = tools.find((t) => t.name === "pedra_create_upload_link");
   assert.match(tool.description, /Regular photos and 360° photos both work/);
-  assert.deepStrictEqual(tool.inputSchema.properties.type.enum, ["any", "360"]);
+  assert.deepStrictEqual(tool.inputSchema.properties.type.enum, ["any", "360", "video"]);
   const enhance = tools.find((t) => t.name === "pedra_enhance");
   assert.match(enhance.inputSchema.properties.imageUrl.description, /pedra_create_upload_link/);
   assert.doesNotMatch(enhance.inputSchema.properties.imageUrl.description, /imageFile/);
@@ -974,4 +1000,57 @@ test("get_furnish_same_room returns each photo's url and is read-only", async ()
   const res = await mcp.callTool({ name: "pedra_get_furnish_same_room", arguments: { jobId: "j1" } });
   assert.ok(!res.isError);
   assert.match(textOf(res), /https:\/\/img\.pedra\.ai\/a1/);
+});
+
+test("video_chat_start uploads local videos into a new property, then starts the chat", async () => {
+  const { client, seen } = recordingClient(["createProperty", "addLocalVideos", "createVideoChat"]);
+  const mcp = await connect(client);
+  const res = await mcp.callTool({
+    name: "pedra_video_chat_start",
+    arguments: { message: "Reel for Instagram", videoPaths: ["~/a.MOV", "'/tmp/b c.mp4'"], propertyName: "Mayor 3" },
+  });
+  assert.ok(!res.isError, textOf(res));
+  assert.deepStrictEqual(seen.createProperty[0], { name: "Mayor 3" });
+  assert.strictEqual(seen.addLocalVideos[0], "p2");
+  assert.deepStrictEqual(seen.addLocalVideos[1], [os.homedir() + "/a.MOV", "/tmp/b c.mp4"]);
+  assert.deepStrictEqual(seen.createVideoChat[0], { message: "Reel for Instagram", propertyName: "Mayor 3", propertyId: "p2" });
+  assert.match(textOf(res), /"videoChatId": "c1"/);
+  assert.doesNotMatch(textOf(res), /"raw"/);
+});
+
+test("video_chat_start stops when no local video could be uploaded", async () => {
+  const mcp = await connect(fakeClient({
+    addLocalVideos: async (propertyId, paths) => ({ propertyId, uploadUrl: "u", added: [], failed: paths.map((p) => ({ path: p, error: "File is larger than 2 GB" })) }),
+    createVideoChat: async () => { throw new Error("should not be called"); },
+  }));
+  const res = await mcp.callTool({ name: "pedra_video_chat_start", arguments: { propertyId: "p1", videoPaths: ["/tmp/huge.mov"] } });
+  assert.ok(res.isError);
+  assert.match(textOf(res), /larger than 2 GB/);
+});
+
+test("video_chat_send uploads into the chat's property; get long-polls; confirm passes the proposal", async () => {
+  const { client, seen } = recordingClient(["getVideoChat", "addLocalVideos", "sendVideoChatMessage", "confirmVideoChatProposal"]);
+  const mcp = await connect(client);
+  let res = await mcp.callTool({ name: "pedra_video_chat_send", arguments: { videoChatId: "c1", message: "shorter", videoPaths: ["/tmp/c.mp4"] } });
+  assert.ok(!res.isError, textOf(res));
+  assert.strictEqual(seen.addLocalVideos[0], "p2");
+  assert.deepStrictEqual(seen.sendVideoChatMessage[0], { videoChatId: "c1", message: "shorter" });
+
+  res = await mcp.callTool({ name: "pedra_video_chat_get", arguments: { videoChatId: "c1" } });
+  assert.deepStrictEqual(seen.getVideoChat, ["c1", { waitSeconds: 45 }]);
+  assert.match(textOf(res), /Here is your reel/);
+
+  res = await mcp.callTool({ name: "pedra_video_chat_confirm", arguments: { videoChatId: "c1", proposalId: "pr1" } });
+  assert.deepStrictEqual(seen.confirmVideoChatProposal, ["c1", "pr1"]);
+  assert.match(textOf(res), /"proposalCredits": 12/);
+});
+
+test("video chat tools: get is read-only, upload links take video", async () => {
+  const mcp = await connect(fakeClient());
+  const { tools } = await mcp.listTools();
+  const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+  assert.strictEqual(byName.pedra_video_chat_get.annotations.readOnlyHint, true);
+  assert.strictEqual(byName.pedra_video_chat_confirm.annotations.readOnlyHint, false);
+  assert.match(byName.pedra_video_chat_confirm.description, /ONLY after the user has explicitly said yes/);
+  assert.deepStrictEqual(byName.pedra_create_upload_link.inputSchema.properties.type.enum, ["any", "360", "video"]);
 });

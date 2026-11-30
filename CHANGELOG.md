@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Reels from walkthrough videos**: `pedra_video_chat_start`,
+  `pedra_video_chat_send`, `pedra_video_chat_get` and
+  `pedra_video_chat_confirm`, the same tools as Pedra's hosted MCP server.
+  Start and send also take `videoPaths`: video files on this computer,
+  uploaded first through a video upload link (up to 2 GB each, streamed).
+- `pedra_create_upload_link` takes `type: "video"`.
+- Requires the next `@pedra-ai/sdk` release (video chat methods and
+  `addLocalVideos`); package.json still pins 0.7.0 until it is published.
+
 ## 0.8.0
 
 - `pedra_furnish_same_room`: stage 2 to 10 photos of the SAME room so every

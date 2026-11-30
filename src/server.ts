@@ -43,6 +43,11 @@ export type PedraClient = Pick<
   | "addImagesToProperty"
   | "addLocalPanoramas"
   | "createUploadLink"
+  | "createVideoChat"
+  | "sendVideoChatMessage"
+  | "getVideoChat"
+  | "confirmVideoChatProposal"
+  | "addLocalVideos"
   | "createVirtualTour"
   | "getVirtualTour"
   | "listVirtualTours"
@@ -1072,7 +1077,7 @@ export function createServer(
     {
       title: "Create photo upload link",
       description:
-        'Get a link where the user (or their photographer) uploads photos from their phone or computer into a property. No login, valid 24 hours. Use this whenever the photos are files on the user\'s device that weren\'t attached to the chat: for editing, videos or virtual tours. Regular photos and 360° photos both work (360° photos are recognised automatically); pass type "360" for a virtual tour so anything else is refused. Creates the property if no propertyId is given. Give the user the uploadUrl, wait until they say they\'re done, then use pedra_list_property_images (type "360" for 360° photos), or pedra_create_virtual_tour with the propertyId. (With this local server, files on this computer can also be passed directly: a local path as imageUrl, or pedra_add_local_panoramas for 360° photos.)',
+        'Get a link where the user (or their photographer) uploads photos or videos from their phone or computer into a property. No login, valid 24 hours. Use this whenever the files are on the user\'s device and weren\'t attached to the chat: for editing, videos, virtual tours or a reel. Regular photos and 360° photos both work (360° photos are recognised automatically); pass type "360" for a virtual tour so anything else is refused. Pass type "video" for walkthrough videos to make a reel with pedra_video_chat_start (MP4 or MOV, up to 2 GB each). Creates the property if no propertyId is given. Give the user the uploadUrl, wait until they say they\'re done, then use pedra_list_property_images (type "360" for 360° photos), pedra_create_virtual_tour, or for videos pedra_video_chat_start / pedra_video_chat_send with the propertyId: the uploaded videos go with that message. (With this local server, files on this computer can also be passed directly: a local path as imageUrl, pedra_add_local_panoramas for 360° photos, or videoPaths in pedra_video_chat_start for videos.)',
       inputSchema: {
         propertyId: z
           .string()
@@ -1083,8 +1088,8 @@ export function createServer(
           .describe("Name for the new property, e.g. the listing address. Ignored when propertyId is given.")
           .optional(),
         type: z
-          .enum(["any", "360"])
-          .describe('"any" (default) takes photos and 360° photos; "360" only takes 360° photos.')
+          .enum(["any", "360", "video"])
+          .describe('"any" (default) takes photos and 360° photos; "360" only takes 360° photos; "video" takes walkthrough videos for a reel.')
           .optional(),
         language: tourLanguage,
       },
@@ -1095,6 +1100,142 @@ export function createServer(
       const { raw, ...rest } = res;
       return ok(rest);
     }),
+  );
+
+  // --- reels from walkthrough videos (video chat) ---------------------------
+
+  const chatMaterial = {
+    message: z
+      .string()
+      .describe("What the agent wants, in their words and language. Pedra answers in that language.")
+      .optional(),
+    videoUrls: z
+      .array(z.string())
+      .describe("Public http(s) URLs of walkthrough videos (MP4, MOV or WebM, up to 2 GB each). They are copied into Pedra.")
+      .optional(),
+    videoPaths: z
+      .array(z.string())
+      .describe(
+        "LOCAL ONLY: absolute paths to video files on this computer (MP4, MOV or WebM, up to 2 GB each; file:// URLs and ~ are accepted). They are uploaded first, in this order.",
+      )
+      .optional(),
+    imageUrls: z
+      .array(z.string())
+      .describe("Optional public http(s) URLs of photos of the home to use in the reel.")
+      .optional(),
+    imageIds: z
+      .array(z.string())
+      .describe("Optional ids of photos already in the property (from pedra_list_property_images).")
+      .optional(),
+    listingUrl: z
+      .string()
+      .describe("Optional link to the listing (Idealista, Fotocasa, Zillow…): price and details are read from it.")
+      .optional(),
+  };
+
+  // Local video files go up through a video upload link on the property; the
+  // next message on it takes them. All of them failing stops the message.
+  async function uploadLocalVideos(propertyId: string, paths: string[]) {
+    const res = await api().addLocalVideos(propertyId, paths.map(normalizeLocalPath));
+    if (!res.added.length) {
+      throw new PedraError(
+        `None of the videos could be uploaded: ${res.failed.map((f) => `${f.path}: ${f.error}`).join("; ")}`,
+      );
+    }
+    return res.failed;
+  }
+
+  const chatOut = (chat: { raw?: unknown }, failedUploads: unknown[] = []) => {
+    const { raw, ...rest } = chat;
+    return ok(failedUploads.length ? { ...rest, failedUploads } : rest);
+  };
+
+  register(
+    server,
+    "pedra_video_chat_start",
+    {
+      title: "Make a reel from videos",
+      description:
+        "Make a vertical reel (Instagram/TikTok) from raw walkthrough videos of a home, by chatting with Pedra's video editor: the same chat as in the Pedra app. Pass the agent's request in their own words as `message` (style, music, voiceover, texts, price, what to show) and the videos: files on this computer as videoPaths, public URLs as videoUrls, or, for files on another device, first get a link with pedra_create_upload_link type \"video\" and pass its propertyId here once they've uploaded. Photos and a listing link can go too. Costs 10 credits per reel, charged only when it renders, including up to 10 changes; then 1 credit per change. Returns a videoChatId right away. Then call pedra_video_chat_get until status is no longer \"processing\" (about 2 to 8 minutes; each call waits up to ~45 s for news), and relay Pedra's lastReply to the user in full with the videoUrl. The reel also lands in the property in the Pedra app (appUrl), where the user can keep editing it.",
+      inputSchema: {
+        ...chatMaterial,
+        propertyId: z
+          .string()
+          .describe(
+            "Property for the reel (from pedra_list_properties, or the one pedra_create_upload_link made). Videos uploaded through that property's upload link go with this message. Omit to create a new property.",
+          )
+          .optional(),
+        propertyName: z
+          .string()
+          .describe("Name for the new property when no propertyId is passed, e.g. the address.")
+          .optional(),
+      },
+    },
+    guard(async (a) => {
+      const { videoPaths, ...params } = a;
+      let failedUploads: unknown[] = [];
+      if (Array.isArray(videoPaths) && videoPaths.length) {
+        if (!params.propertyId) {
+          const property = await api().createProperty({ name: params.propertyName });
+          params.propertyId = property.propertyId;
+        }
+        failedUploads = await uploadLocalVideos(params.propertyId, videoPaths);
+      }
+      return chatOut(await api().createVideoChat(params), failedUploads);
+    }),
+  );
+
+  register(
+    server,
+    "pedra_video_chat_send",
+    {
+      title: "Send a message to a reel's chat",
+      description:
+        "Send the agent's next message to a reel's chat: a change (\"shorter\", \"add the price\", \"female voice\", \"swap the song\"), an answer to Pedra's question, or more videos, photos or a listing link. Pass their words as `message`. Changes are free up to the 10th, then 1 credit each, charged only when the new cut renders. Videos uploaded through the property's upload link since the last message go with it. Then call pedra_video_chat_get until status is no longer \"processing\" and relay Pedra's lastReply in full. Fails while the chat is still processing the previous message.",
+      inputSchema: {
+        videoChatId: z.string().describe("Id from pedra_video_chat_start."),
+        ...chatMaterial,
+      },
+    },
+    guard(async (a) => {
+      const { videoPaths, ...params } = a;
+      let failedUploads: unknown[] = [];
+      if (Array.isArray(videoPaths) && videoPaths.length) {
+        const { propertyId } = await api().getVideoChat(params.videoChatId);
+        failedUploads = await uploadLocalVideos(propertyId, videoPaths);
+      }
+      return chatOut(await api().sendVideoChatMessage(params), failedUploads);
+    }),
+  );
+
+  register(
+    server,
+    "pedra_video_chat_get",
+    {
+      title: "Check a reel's chat",
+      description:
+        'Check a reel\'s chat. status: "processing" (reading the videos, writing or rendering; call again: each call waits up to ~45 s for news, and etaSeconds estimates what is left), "ready" (videoUrl is the current reel), "failed" (no reel came out), or "waiting" (Pedra needs something first, e.g. a video or credits). When it is no longer processing, show the user Pedra\'s lastReply in full, word for word, with the videoUrl: it says what was done and what couldn\'t be. If proposals is not empty, Pedra is offering a paid extra (e.g. empty the rooms or add a presenter) with its price in credits: tell the user what it is and what it costs, and only call pedra_video_chat_confirm if they say yes. Never spends credits.',
+      inputSchema: {
+        videoChatId: z.string().describe("Id from pedra_video_chat_start."),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    guard(async (a) => chatOut(await api().getVideoChat(a.videoChatId, { waitSeconds: 45 }))),
+  );
+
+  register(
+    server,
+    "pedra_video_chat_confirm",
+    {
+      title: "Accept a paid reel proposal",
+      description:
+        "Accept a paid proposal Pedra made in a reel's chat (from pedra_video_chat_get proposals: empty or furnish rooms, night, presenter…). Spends the proposal's credits, so call it ONLY after the user has explicitly said yes to that proposal and its price; never on your own. The rooms are transformed and a new cut renders: then call pedra_video_chat_get until it is no longer processing and relay the lastReply. If a transformation fails, its credits are given back.",
+      inputSchema: {
+        videoChatId: z.string().describe("Id from pedra_video_chat_start."),
+        proposalId: z.string().describe("proposalId from pedra_video_chat_get proposals."),
+      },
+    },
+    guard(async (a) => chatOut(await api().confirmVideoChatProposal(a.videoChatId, a.proposalId))),
   );
 
   register(
