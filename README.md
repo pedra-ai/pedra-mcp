@@ -122,7 +122,11 @@ The image-editing tools (enhance through blur, plus correct_perspective and make
 | `pedra_create_property` | `/create_property` | Create a property |
 | `pedra_add_images_to_property` | `/add_images_to_property` | Add photos (or, with `type: "360"`, 360° photos) to a property by URL, optionally with `names` |
 | `pedra_add_local_panoramas` | `/add_images_to_property` (batched) | **Local only:** upload 360° photo files from this computer into a property |
-| `pedra_create_upload_link` | `/create_upload_link` | No-login page to upload photos or 360° photos from a phone or computer (`type: "360"` for tours only) |
+| `pedra_create_upload_link` | `/create_upload_link` | No-login page to upload photos, 360° photos or videos from a phone or computer (`type: "360"` for tours only, `"video"` for reels) |
+| `pedra_video_chat_start` | `/create_video_chat` | Make a reel from walkthrough videos by chatting with Pedra (videos as local `videoPaths` or URLs) |
+| `pedra_video_chat_send` | `/video_chat_message` | Next message to a reel's chat: a change, an answer, more videos |
+| `pedra_video_chat_get` | `/video_chat_status` | Reel status, Pedra's reply, the MP4 and any paid proposals (waits up to ~45 s) |
+| `pedra_video_chat_confirm` | `/video_chat_confirm` | Accept a paid proposal (only after the user said yes to its price) |
 | `pedra_create_virtual_tour` | `/create_virtual_tour` | Build a hosted 360° virtual tour (AI names and links the rooms) |
 | `pedra_get_virtual_tour` | `/get_virtual_tour` | Tour status, share link, embed code, scenes, links |
 | `pedra_list_virtual_tours` | `/list_virtual_tours` | List the account's virtual tours |
@@ -150,6 +154,19 @@ Example prompts once connected:
 > "Virtually stage /Users/me/Desktop/empty-living-room.jpg as a minimalist living room."
 
 > "How many Pedra credits do I have left?"
+
+## Reels from walkthrough videos
+
+Send raw videos of a home and say what you want; Pedra edits a vertical reel (Instagram, TikTok) and answers in the user's language. It is the same chat as "Video from chat" in the Pedra app, and the reel lands in the property there too. The tools have the same names and descriptions as on Pedra's hosted MCP server.
+
+1. **Start:** `pedra_video_chat_start` with the user's request as `message` and the videos: files on this computer as `videoPaths` (this local server uploads them first, up to 2 GB each), public URLs as `videoUrls`, or files on someone's phone through `pedra_create_upload_link` with `type: "video"` and then just the `propertyId`.
+2. **Wait:** call `pedra_video_chat_get` until `status` is no longer `"processing"` (each call waits up to ~45 s; a reel takes about 3 to 8 minutes), then show Pedra's `lastReply` and the `videoUrl`.
+3. **Change it** in words with `pedra_video_chat_send`, and wait again.
+4. **Paid extras** (empty rooms, a presenter…) come as `proposals` with their credits: ask the user, and only on a yes call `pedra_video_chat_confirm`.
+
+10 credits per reel, charged when it renders, including up to 10 changes; then 1 per change. Proposals cost their own credits and are given back if they fail.
+
+> "Make an Instagram reel of /Users/me/Movies/IMG_0412.MOV for Calle Mayor 3, upbeat, price 350.000 €."
 
 ## Virtual tours
 
