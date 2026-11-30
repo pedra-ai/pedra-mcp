@@ -160,7 +160,7 @@ Example prompts once connected:
 Send raw videos of a home and say what you want; Pedra edits a vertical reel (Instagram, TikTok) and answers in the user's language. It is the same chat as "Video from chat" in the Pedra app, and the reel lands in the property there too. The tools have the same names and descriptions as on Pedra's hosted MCP server.
 
 1. **Start:** `pedra_video_chat_start` with the user's request as `message` and the videos: files on this computer as `videoPaths` (this local server uploads them first, up to 2 GB each), public URLs as `videoUrls`, or files on someone's phone through `pedra_create_upload_link` with `type: "video"` and then just the `propertyId`.
-2. **Wait:** call `pedra_video_chat_get` until `status` is no longer `"processing"` (each call waits up to ~45 s; a reel takes about 3 to 8 minutes), then show Pedra's `lastReply` and the `videoUrl`.
+2. **Wait:** call `pedra_video_chat_get` until `status` is no longer `"processing"` (each call waits up to ~45 s; a reel takes about 2 to 8 minutes), then show Pedra's `lastReply` and the `videoUrl`.
 3. **Change it** in words with `pedra_video_chat_send`, and wait again.
 4. **Paid extras** (empty rooms, a presenter…) come as `proposals` with their credits: ask the user, and only on a yes call `pedra_video_chat_confirm`.
 
