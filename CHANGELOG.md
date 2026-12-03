@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 - **Reels from walkthrough videos**: `pedra_video_chat_start`,
   `pedra_video_chat_send`, `pedra_video_chat_get` and
@@ -8,8 +8,7 @@
   Start and send also take `videoPaths`: video files on this computer,
   uploaded first through a video upload link (up to 2 GB each, streamed).
 - `pedra_create_upload_link` takes `type: "video"`.
-- Requires the next `@pedra-ai/sdk` release (video chat methods and
-  `addLocalVideos`); package.json still pins 0.7.0 until it is published.
+- Requires `@pedra-ai/sdk` 0.8.0 (video chat methods and `addLocalVideos`).
 
 ## 0.8.0
 
